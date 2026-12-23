@@ -34,8 +34,8 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class AiToolRegistry {
 
-    private static final String PATIENT_ONLY = 
-    "Trợ lý AI chỉ đặt và hủy lịch cho tài khoản bệnh nhân đã có hồ sơ. Vui lòng dùng trang lịch hẹn.";
+    private static final String PATIENT_ONLY =
+            "Trợ lý AI chỉ đặt và hủy lịch cho tài khoản bệnh nhân đã có hồ sơ. Vui lòng dùng trang lịch hẹn.";
     private static final Set<AppointmentStatus> CANCELLABLE = Set.of(AppointmentStatus.PENDING,AppointmentStatus.CONFIRMED);
 
     private final AppointmentService appointmentService;

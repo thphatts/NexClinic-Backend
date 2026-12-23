@@ -47,7 +47,7 @@ public class AiController {
     // Annotation dùng để chặn truy cập nếu User chưa đăng nhập
     public ResponseEntity<AiAgentActionResult> processAgentAction(@RequestParam String command,@AuthenticationPrincipal UserPrincipal currentUser) {
         AiAgentActionResult result = aiAgentService.processUserAction(command, currentUser);
-        return ResponseEntity.ok(result);   
+        return ResponseEntity.ok(result);
     }
 
     @PostMapping("/analyze-symptoms")

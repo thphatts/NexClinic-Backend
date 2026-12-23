@@ -22,8 +22,8 @@ import com.thphatts.clinicportal.modules.chat.service.ChatService;
 /**
  * Kiểm tra từng frame STOMP từ client.
  * CONNECT/STOMP: bắt buộc header "Authorization: Bearer <token>" (không từ query param).
- * SUBSRIBE: Chỉ /topic/chat.{roomId} và phải là thành viên phòng
- * SEND: chỉ tới /app/** 
+ * SUBSCRIBE: Chỉ /topic/chat.{roomId} và phải là thành viên phòng
+ * SEND: chỉ tới /app/**
  */
 @Slf4j
 @Component

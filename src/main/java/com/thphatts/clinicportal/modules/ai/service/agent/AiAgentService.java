@@ -57,8 +57,7 @@ public class AiAgentService {
             );
         }
         String id = idMatcher.group(1);
-        return 
-        AiAgentActionResult.success("CONFIRM_CANCEL_APPOINTMENT", "Bạn chắc chắn muốn hủy lịch hẹn #"+id+"? Gửi đúng câu \"xác nhận hủy lịch hẹn "+id+"\" để hủy.", null);
+        return AiAgentActionResult.success("CONFIRM_CANCEL_APPOINTMENT", "Bạn chắc chắn muốn hủy lịch hẹn #"+id+"? Gửi đúng câu \"xác nhận hủy lịch hẹn "+id+"\" để hủy.", null);
         } else if (lower.contains("đặt lịch") || lower.contains("tạo lịch") || lower.contains("đăng ký khám")) {
             Map<String, Object> params = extractAppointmentParams(userMessage);
             return toolRegistry.executeTool("CREATE_APPOINTMENT", params, currentUser);
