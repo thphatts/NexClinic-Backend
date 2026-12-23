@@ -1,5 +1,6 @@
 package com.thphatts.clinicportal.modules.ai.service.agent;
 
+import com.thphatts.clinicportal.config.security.UserPrincipal;
 import com.thphatts.clinicportal.modules.ai.dto.AiAgentActionResult;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,7 +26,8 @@ public class AiAgentService {
     private static final Pattern TIMESLOT_PATTERN = Pattern.compile("(\\d{1,2}:\\d{2}\\s*-\\s*\\d{1,2}:\\d{2})");
     private static final Pattern HOUR_PATTERN = Pattern.compile("(?:lúc|vào|ca)?\\s*(\\d{1,2})\\s*(?:h|giờ|:00)");
     private static final Pattern ID_PATTERN = Pattern.compile("(?:lịch hẹn|id|mã)\\s*#?(\\d+)", Pattern.CASE_INSENSITIVE);
-
+    private static final Pattern CONFIRM_CANCEL_PATTERN = Pattern.compile(
+        "\\s*xác nhận hủy lịch hẹn\\s*#?(\\d{1,18})\\s*", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     /**
      * Kiểm tra tin nhắn người dùng có chứa Ý định Hành động (Action Intent) hay không.
      */
@@ -41,26 +43,31 @@ public class AiAgentService {
     /**
      * Phân tích tin nhắn, bóc tách tham số và thực thi Tool tương ứng
      */
-    public AiAgentActionResult processUserAction(String userMessage) {
+    public AiAgentActionResult processUserAction(String userMessage, UserPrincipal currentUser) {
+        Matcher confirm = CONFIRM_CANCEL_PATTERN.matcher(userMessage);
+        if(confirm.matches()){
+            return toolRegistry.executeTool("CANCEL_APPOINTMENT", Map.of("appointmentId",Long.valueOf(confirm.group(1))), currentUser);
+        }
         String lower = userMessage.toLowerCase();
-
         if (lower.contains("hủy lịch") || lower.contains("hủy hẹn")) {
             Map<String, Object> params = new HashMap<>();
             Matcher idMatcher = ID_PATTERN.matcher(userMessage);
-            if (idMatcher.find()) {
-                params.put("appointmentId", Long.parseLong(idMatcher.group(1)));
-            }
-            return toolRegistry.executeTool("CANCEL_APPOINTMENT", params);
-
+        if (!idMatcher.find()) {
+            return AiAgentActionResult.failure("CANCEL_APPOINTMENT", "Vui lòng cung cấp mã lịch hẹn cần hủy!"
+            );
+        }
+        String id = idMatcher.group(1);
+        return 
+        AiAgentActionResult.success("CONFIRM_CANCEL_APPOINTMENT", "Bạn chắc chắn muốn hủy lịch hẹn #"+id+"? Gửi đúng câu \"xác nhận hủy lịch hẹn "+id+"\" để hủy.", null);
         } else if (lower.contains("đặt lịch") || lower.contains("tạo lịch") || lower.contains("đăng ký khám")) {
             Map<String, Object> params = extractAppointmentParams(userMessage);
-            return toolRegistry.executeTool("CREATE_APPOINTMENT", params);
+            return toolRegistry.executeTool("CREATE_APPOINTMENT", params, currentUser);
 
         } else if (lower.contains("tìm bác sĩ") || (lower.contains("tìm") && lower.contains("bác sĩ"))) {
             Map<String, Object> params = new HashMap<>();
             String keyword = userMessage.replaceAll("(?i).*?(tìm bác sĩ|tìm)\\s*", "").trim();
             params.put("keyword", keyword);
-            return toolRegistry.executeTool("SEARCH_DOCTOR", params);
+            return toolRegistry.executeTool("SEARCH_DOCTOR", params, currentUser);
         }
 
         return AiAgentActionResult.failure("UNKNOWN", "Không thể xác định tác vụ từ câu lệnh.");

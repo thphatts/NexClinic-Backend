@@ -45,6 +45,7 @@ import java.util.stream.Collectors;
 
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class ChatServiceImpl implements ChatService {
 
     private final ChatRoomRepository chatRoomRepository;
@@ -56,24 +57,6 @@ public class ChatServiceImpl implements ChatService {
     private final DataSource dataSource;
     private final ObjectMapper objectMapper;
 
-    public ChatServiceImpl(
-            ChatRoomRepository chatRoomRepository,
-            ChatMessageRepository chatMessageRepository,
-            UserRepository userRepository,
-            DoctorRepository doctorRepository,
-            PatientRepository patientRepository,
-            SimpMessagingTemplate messagingTemplate,
-            DataSource dataSource,
-            ObjectMapper objectMapper) {
-        this.chatRoomRepository = chatRoomRepository;
-        this.chatMessageRepository = chatMessageRepository;
-        this.userRepository = userRepository;
-        this.doctorRepository = doctorRepository;
-        this.patientRepository = patientRepository;
-        this.messagingTemplate = messagingTemplate;
-        this.dataSource = dataSource;
-        this.objectMapper = objectMapper;
-    }
 
     private final AtomicBoolean listenerRunning = new AtomicBoolean(false);
     private final ExecutorService listenerExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -356,9 +339,9 @@ public class ChatServiceImpl implements ChatService {
         if (rooms.isEmpty()) {
             return List.of();
         }
-        List<Long> doctorIds = rooms.stream().map(ChatRoom::getDoctorId).distinct().toList();
-        List<Long> patientIds = rooms.stream().map(ChatRoom::getPatientId).distinct().toList();
-        List<Long> roomIds = rooms.stream().map(ChatRoom::getId).toList();
+        List<Long> doctorIds = rooms.stream().map(r -> r.getId()).distinct().toList();
+        List<Long> patientIds = rooms.stream().map(r -> r.getId()).distinct().toList();
+        List<Long> roomIds = rooms.stream().map(r -> r.getId()).toList();
 
         Map<Long, String> doctorNames = doctorRepository.findAllById(doctorIds).stream().collect(Collectors.toMap(Doctor::getId, Doctor::getFullName));
         Map<Long, String> patientNames = patientRepository.findAllById(patientIds).stream().collect(Collectors.toMap(Patient::getId,Patient::getFullName));
@@ -384,5 +367,12 @@ public class ChatServiceImpl implements ChatService {
                 })
                 .toList();
         }
+
+    @Override
+    @Transactional(readOnly = true)
+    public void checkRoomAccess(Long roomId, UserPrincipal currentUser) {
+       ChatRoom room = chatRoomRepository.findById(roomId).orElseThrow(() -> new RuntimeException("Không tìm thấy phòng chat: " + roomId));
+       validateRoomAccess(room, currentUser.getUserId());
+    }
 
     }

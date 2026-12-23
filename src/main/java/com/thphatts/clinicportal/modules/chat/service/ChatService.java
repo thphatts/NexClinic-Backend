@@ -36,4 +36,7 @@ public interface ChatService {
      * Đánh dấu tất cả tin nhắn trong phòng là đã đọc.
      */
     void markAsRead(Long roomId, UserPrincipal currentUser);
+
+    /** Ném exception nếu người dùng không được vào phòng (cùng quy tắc với API lịch sử tin nhắn) */
+    void checkRoomAccess(Long roomId, UserPrincipal currentUser);
 }

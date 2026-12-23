@@ -493,7 +493,63 @@ class ChatServiceTest {
     }
 
     // =========================================================
-    //  4. getMyRooms
+    //  4. checkRoomAccess
+    // =========================================================
+    @Nested
+    @DisplayName("Kiểm Tra Quyền Phòng Chat (checkRoomAccess)")
+    class CheckRoomAccessTests {
+
+        @Test
+        @DisplayName("Bác sĩ thuộc phòng được phép truy cập")
+        void checkRoomAccess_DoctorInRoom_DoesNotThrow() {
+            when(chatRoomRepository.findById(10L)).thenReturn(Optional.of(mockRoom));
+            when(doctorRepository.findByUserId("doctor-uuid"))
+                    .thenReturn(Optional.of(mockDoctor));
+
+            assertDoesNotThrow(() -> chatService.checkRoomAccess(10L, doctorPrincipal));
+        }
+
+        @Test
+        @DisplayName("Bệnh nhân thuộc phòng được phép truy cập")
+        void checkRoomAccess_PatientInRoom_DoesNotThrow() {
+            when(chatRoomRepository.findById(10L)).thenReturn(Optional.of(mockRoom));
+            when(patientRepository.findByUserId("patient-uuid"))
+                    .thenReturn(Optional.of(mockPatient));
+
+            assertDoesNotThrow(() -> chatService.checkRoomAccess(10L, patientPrincipal));
+        }
+
+        @Test
+        @DisplayName("Người dùng không thuộc phòng bị từ chối")
+        void checkRoomAccess_UserOutsideRoom_Throws() {
+            Doctor anotherDoctor = Doctor.builder()
+                    .id(99L)
+                    .person(person("BS. Khác", null, null, null)).build();
+
+            when(chatRoomRepository.findById(10L)).thenReturn(Optional.of(mockRoom));
+            when(doctorRepository.findByUserId("doctor-uuid"))
+                    .thenReturn(Optional.of(anotherDoctor));
+
+            RuntimeException ex = assertThrows(RuntimeException.class,
+                    () -> chatService.checkRoomAccess(10L, doctorPrincipal));
+
+            assertTrue(ex.getMessage().contains("không có quyền"));
+        }
+
+        @Test
+        @DisplayName("Phòng không tồn tại giữ nguyên lỗi hiện tại")
+        void checkRoomAccess_RoomNotFound_ThrowsCurrentError() {
+            when(chatRoomRepository.findById(999L)).thenReturn(Optional.empty());
+
+            RuntimeException ex = assertThrows(RuntimeException.class,
+                    () -> chatService.checkRoomAccess(999L, doctorPrincipal));
+
+            assertEquals("Không tìm thấy phòng chat: 999", ex.getMessage());
+        }
+    }
+
+    // =========================================================
+    //  5. getMyRooms
     // =========================================================
     @Nested
     @DisplayName("Lấy Danh Sách Phòng Chat (getMyRooms)")
@@ -579,7 +635,7 @@ class ChatServiceTest {
     }
 
     // =========================================================
-    //  5. markAsRead
+    //  6. markAsRead
     // =========================================================
     @Nested
     @DisplayName("Đánh Dấu Đã Đọc (markAsRead)")
