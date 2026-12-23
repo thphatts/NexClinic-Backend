@@ -1,0 +1,1127 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NexClinic — Tổng kết session và triển khai production</title><style>
+:root{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:#f4f6f3;color:#17251f;font:16px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}main{max-width:1180px;margin:32px auto;background:white;padding:44px 54px;border:1px solid #dde5df;border-radius:12px}h1,h2,h3{line-height:1.35;color:#174f3c}h1{font-size:30px}h2{font-size:23px;margin-top:42px;padding-top:14px;border-top:1px solid #dce5de}h3{font-size:19px;margin-top:28px}a{color:#176447}table{border-collapse:collapse;width:100%;font-size:14px;margin:18px 0}th,td{border:1px solid #dce5de;padding:10px 12px;vertical-align:top;overflow-wrap:anywhere}th{background:#edf5ef;text-align:left}pre{background:#12261e;color:#e2f2e8;padding:18px;border-radius:8px;overflow:auto;font-size:13px;line-height:1.6}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.88em}p code,li code,td code{background:#eef3ef;padding:2px 4px;border-radius:3px;overflow-wrap:anywhere}nav{font-size:14px;color:#526759}blockquote{border-left:4px solid #47866a;padding-left:18px;color:#426052}li{margin:6px 0}@media print{body{background:white;font-size:10pt}main{border:0;margin:0;padding:0;max-width:none}h2,h3{break-after:avoid}pre{white-space:pre-wrap;background:#f3f4f3;color:black;border:1px solid #ccc}table{font-size:8pt}tr{break-inside:avoid}a{color:inherit;text-decoration:none}}@media(max-width:760px){main{margin:0;border:0;border-radius:0;padding:22px}table{display:block;overflow-x:auto}h1{font-size:24px}}
+</style></head><body><main><nav>Bản xuất độc lập • 17/11/2026 • Có thể dùng Print → Save as PDF</nav><h1 id="nexclinic-tổng-kết-phiên-làm-việc-và-sổ-tay-triển-khai-production">NexClinic — Tổng kết phiên làm việc và sổ tay triển khai production</h1>
+<p><strong>Ngày tổng hợp:</strong> 17/11/2026 — múi giờ người vận hành: Asia/Ho_Chi_Minh. Log EC2/GitHub có thể dùng UTC; log Spring Boot dùng UTC+7.</p>
+<p>Tài liệu tổng hợp các yêu cầu nghiệp vụ, thay đổi FE/BE, quá trình thiết lập CI/CD, sự cố và cách khắc phục từ đầu phiên đến khi website hoạt động qua HTTPS. Đây là bản tổng hợp có đối chiếu source, lịch sử Git, log đã cung cấp và một số kiểm tra trực tiếp trên EC2; không phải bản chép nguyên văn hội thoại.</p>
+<p><strong>Quy ước:</strong> “đã xác minh” nghĩa là có kết quả kiểm tra cụ thể trong phiên. “Đã triển khai trong source” không đồng nghĩa đã kiểm thử đầy đủ mọi nghiệp vụ trên production. “Chưa xác minh” được ghi rõ, không xem là đã hoàn tất.</p>
+<p>Không chứa private key, mật khẩu, JWT secret, token DuckDNS hoặc dữ liệu định danh bệnh nhân. Các biến <code>...</code> trong ví dụ phải thay bằng cấu hình hợp lệ, không sao chép làm giá trị production.</p>
+<h2 id="mục-lục">Mục lục</h2>
+<ol>
+<li><a href="#1-trạng-thái-cuối-phiên">Trạng thái cuối phiên</a></li>
+<li><a href="#2-các-thay-đổi-nghiệp-vụ-và-giao-diện">Các thay đổi nghiệp vụ và giao diện</a></li>
+<li><a href="#3-kiến-trúc-personvisitencounterconceptobs">Kiến trúc Person–Visit–Encounter–Concept–Obs</a></li>
+<li><a href="#4-luồng-kiểm-thử-nghiệp-vụ">Luồng kiểm thử nghiệp vụ</a></li>
+<li><a href="#5-kiến-trúc-triển-khai-thực-tế">Kiến trúc triển khai thực tế</a></li>
+<li><a href="#6-cấu-hình-và-secrets">Cấu hình và secrets</a></li>
+<li><a href="#7-pipeline-backend">Pipeline backend</a></li>
+<li><a href="#8-pipeline-frontend">Pipeline frontend</a></li>
+<li><a href="#9-các-lỗi-đã-gặp-và-cách-xử-lý">Các lỗi đã gặp và cách xử lý</a></li>
+<li><a href="#10-chuyển-proxy-và-bảo-toàn-dữ-liệu">Chuyển proxy và bảo toàn dữ liệu</a></li>
+<li><a href="#11-duckdns-https-và-gia-hạn">DuckDNS, HTTPS và gia hạn</a></li>
+<li><a href="#12-quy-trình-release-thường-ngày">Quy trình release thường ngày</a></li>
+<li><a href="#13-chẩn-đoán-backup-và-rollback">Chẩn đoán, backup và rollback</a></li>
+<li><a href="#14-commit-kiểm-chứng-và-việc-còn-lại">Commit, kiểm chứng và việc còn lại</a></li>
+</ol>
+<h2 id="1-trạng-thái-cuối-phiên">1. Trạng thái cuối phiên</h2>
+<table>
+<thead>
+<tr>
+<th>Thành phần</th>
+<th>Trạng thái đã quan sát</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Website</td>
+<td><code>https://nexclinic.duckdns.org/</code> trả HTTP 200</td>
+</tr>
+<tr>
+<td>DNS</td>
+<td><code>nexclinic.duckdns.org</code> trỏ IPv4 <code>54.169.250.206</code></td>
+</tr>
+<tr>
+<td>HTTP</td>
+<td>Redirect 301 sang HTTPS</td>
+</tr>
+<tr>
+<td>TLS</td>
+<td>Chứng chỉ hợp lệ cho <code>nexclinic.duckdns.org</code>; đã bắt tay TLS 1.2 thành công, cấu hình cho phép TLS 1.2/1.3</td>
+</tr>
+<tr>
+<td>Hạn chứng chỉ</td>
+<td>15/02/2027 lúc 07:09:46 UTC tại thời điểm kiểm tra</td>
+</tr>
+<tr>
+<td>Backend public</td>
+<td><code>/actuator/health</code> trả <code>200</code>, <code>{"status":"UP"}</code></td>
+</tr>
+<tr>
+<td>API thử</td>
+<td><code>/api/v1/doctors?page_no=1&amp;page_size=1</code> trả <code>200</code></td>
+</tr>
+<tr>
+<td>Frontend</td>
+<td>Container mới lấy image GHCR, <code>healthy</code>, lần kiểm tra deploy có <code>RestartCount=0</code></td>
+</tr>
+<tr>
+<td>FE revision đang phục vụ</td>
+<td><code>bc4cfbe4368653f0194a84ed81950e9a1e9bc78e</code>, đọc qua <code>/release.txt</code></td>
+</tr>
+<tr>
+<td>FE image đã deploy</td>
+<td><code>ghcr.io/thphatts/nexclinic-fontend@sha256:acaa1780eb0562bd829daa7f9b5e2d81791ba58d17d34a9c65da229a11c92f1a</code></td>
+</tr>
+<tr>
+<td>BE image quan sát trên EC2</td>
+<td>Digest bắt đầu <code>4030c679f1d4</code>, container <code>nexclinic-app-1</code> healthy; không dùng giá trị rút gọn này để rollback</td>
+</tr>
+<tr>
+<td>Backend URLs trong <code>.env</code></td>
+<td><code>FRONTEND_URL</code> và <code>VNPAY_RETURN_URL</code> đã dùng HTTPS DuckDNS</td>
+</tr>
+<tr>
+<td>Gia hạn TLS</td>
+<td>Có <code>/etc/cron.d/nexclinic-certbot</code> gọi Docker Certbot mỗi ngày 03:17 UTC; chưa có kết quả dry-run được ghi nhận trong phiên</td>
+</tr>
+<tr>
+<td>Stack cũ</td>
+<td>Backend, PostgreSQL và Redis cũ <strong>vẫn đang chạy</strong>; chưa xóa container hoặc volume</td>
+</tr>
+<tr>
+<td>Dữ liệu</td>
+<td>Đã dump cả hai database trên EC2; chưa xác nhận sao lưu ra ngoài EC2 hoặc diễn tập restore</td>
+</tr>
+</tbody>
+</table>
+<p>Các kết quả là ảnh chụp trạng thái ngày tổng hợp, không phải cam kết website sẽ luôn hoạt động. Health <code>UP</code> không chứng minh toàn bộ tính năng, tài khoản, phân quyền hay thanh toán đã đúng.</p>
+<h2 id="2-các-thay-đổi-nghiệp-vụ-và-giao-diện">2. Các thay đổi nghiệp vụ và giao diện</h2>
+<h3 id="21-lịch-hẹn-và-cập-nhật-trạng-thái">2.1. Lịch hẹn và cập nhật trạng thái</h3>
+<p>Yêu cầu ban đầu: bác sĩ không xác nhận/cập nhật lịch hẹn được dù API backend đã được kiểm tra bằng API client. Hợp đồng ban đầu gồm <code>PENDING</code>, <code>CONFIRMED</code>, <code>COMPLETED</code>, <code>CANCELLED</code>.</p>
+<pre><code class="language-http">PATCH /api/v1/appointments/7/status?status=CONFIRMED
+</code></pre>
+<p>Cách gọi FE hiện có trong <code>fe/src/services/appointmentService.ts</code>:</p>
+<pre><code class="language-ts">apiClient.patch(`/appointments/${id}/status`, null, {
+  params: { status, notes },
+});
+</code></pre>
+<ul>
+<li>Dùng API client chung; <code>status</code> và <code>notes</code> là query parameters, không phải JSON body.</li>
+<li>API client dùng token đăng nhập hiện có; response <code>result</code> được lấy theo quy ước service.</li>
+<li>Trạng thái trong bảng mở popup cập nhật; không phụ thuộc nút xác nhận nằm ở cột thao tác.</li>
+<li>Có danh sách ID đang cập nhật để khóa thao tác lặp; response thành công được merge vào appointment tương ứng trong React state.</li>
+<li>Lỗi mutation được đưa tới thông báo người dùng; đóng popup sau khi cập nhật thành công.</li>
+<li>Bỏ cột thao tác theo yêu cầu; quyền xóa thuộc admin theo nghiệp vụ, không đưa trở lại một nút xóa chung cho mọi vai trò.</li>
+<li>Modal dùng trạng thái mở rõ ràng và các nút có <code>type="button"</code>; cần thử lại cả dòng đầu bảng vì đây từng là triệu chứng được người dùng báo.</li>
+</ul>
+<p>Ở giai đoạn Visit, hợp đồng được mở rộng thêm <code>CHECKED_IN</code>. Đây là thay đổi sau yêu cầu ban đầu, không được dùng enum bốn trạng thái cũ để mô tả toàn hệ thống hiện tại.</p>
+<p>Các file trọng tâm đã đối chiếu: <code>appointments/page.tsx</code>, <code>appointmentService.ts</code>, <code>BookingDialog.tsx</code>, <code>AppointmentUpdates.tsx</code>, <code>Modal.tsx</code>, shared API types. Không gán toàn bộ lỗi ban đầu cho một nguyên nhân như “sai method” khi source cuối đã gọi PATCH đúng; vấn đề UI, trạng thái và quyền đã được xử lý qua nhiều lần chỉnh sửa.</p>
+<h3 id="22-booking-và-quyền-quản-lý-lịch-bác-sĩ">2.2. Booking và quyền quản lý lịch bác sĩ</h3>
+<ul>
+<li>Tài khoản bác sĩ không được cung cấp nút đặt lịch khám; booking dành cho bệnh nhân và nhân viên tiếp nhận theo quyền ứng dụng.</li>
+<li>Tại <code>/doctors/{id}</code>, admin hoặc bác sĩ chủ hồ sơ mới có nút quản lý ca trực. Xem hồ sơ bác sĩ khác không hiện nút thêm/xóa ca trực trái quyền.</li>
+<li>Mọi quyền ẩn/hiện FE cần được backend bảo vệ độc lập. Không xem việc ẩn nút là biện pháp phân quyền đủ.</li>
+<li>Tên role hiện có khác giữa một số đoạn FE (<code>ROLE_STAFF</code>) và các endpoint clinical (<code>RECEPTIONIST</code>/<code>ROLE_RECEPTIONIST</code>); cần kiểm thử với JWT và tài khoản thực tế, không suy ra tất cả staff/nurse đều được mọi endpoint chấp nhận.</li>
+</ul>
+<h3 id="23-phí-tư-vấn-và-hồ-sơ-person">2.3. Phí tư vấn và hồ sơ Person</h3>
+<ul>
+<li>Phí bác sĩ được lấy từ <code>Doctor.consultationFee</code>; admin có giao diện sửa phí, không cần sửa code mỗi lần đổi phí.</li>
+<li>Một số form còn giá trị mặc định khi tạo bác sĩ. “Có mặc định” khác với “mọi phí đều hardcode”; cần điền/sửa giá trị trong hồ sơ.</li>
+<li>Phí bằng 0 trên lịch hẹn cần đối chiếu dữ liệu API và nơi lưu giá lịch hẹn. Không tự sửa giá lịch hẹn cũ theo phí bác sĩ mới khi chưa chốt quy tắc nghiệp vụ.</li>
+<li>Lỗi “Tài khoản bác sĩ phải dùng cùng hồ sơ Person; không thể đổi chủ thể hồ sơ” dẫn tới việc giữ liên kết Person khi sửa Doctor, thay vì vô tình đổi Person hoặc gán subject khác.</li>
+</ul>
+<h3 id="24-chat-và-giao-diện-chung">2.4. Chat và giao diện chung</h3>
+<ul>
+<li>Điều chỉnh luồng danh sách chat để phân biệt ngữ cảnh admin và doctor; admin cần thấy hai tài khoản đang trao đổi.</li>
+<li>Bổ sung hiển thị hai người tham gia trong room/list và điều chỉnh API/UI quanh chat.</li>
+<li>Các thay đổi giao diện dùng shared components, thông báo và tiếng Việt, giữ kiến trúc Next.js App Router hiện có.</li>
+<li>Chưa có kiểm thử end-to-end bằng hai tài khoản thật qua HTTPS/WebSocket được ghi nhận sau cutover; cần thực hiện theo mục 4.</li>
+</ul>
+<h2 id="3-kiến-trúc-personvisitencounterconceptobs">3. Kiến trúc Person–Visit–Encounter–Concept–Obs</h2>
+<h3 id="31-ý-tưởng-và-thứ-tự-triển-khai">3.1. Ý tưởng và thứ tự triển khai</h3>
+<p>Chuyển dần từ bệnh án phụ thuộc appointment sang luồng:</p>
+<pre><code class="language-text">Person → Patient profile → Appointment → Visit → Encounter → Obs
+                                                 ↑           ↑
+                                             Loại phiên   Concept/Answer
+</code></pre>
+<ul>
+<li><strong>Person:</strong> con người và thông tin chung; User/Doctor/Patient liên kết tới cùng định danh.</li>
+<li><strong>Patient:</strong> hồ sơ bệnh nhân của Person, gồm thông tin y tế phù hợp.</li>
+<li><strong>Visit:</strong> lượt khám; tập hợp các phiên và kết quả trong một lần đến phòng khám.</li>
+<li><strong>Encounter:</strong> phiên cụ thể như đo sinh hiệu, khám lâm sàng, kết quả xét nghiệm.</li>
+<li><strong>Concept:</strong> định nghĩa trường lâm sàng, kiểu dữ liệu, đơn vị, validation và lựa chọn.</li>
+<li><strong>Obs:</strong> giá trị ghi nhận của một Concept trong ngữ cảnh phiên khám.</li>
+</ul>
+<p>Thứ tự đã thống nhất: Person/intake → Visit/Encounter và cầu nối Appointment → dictionary/form động → lịch sử và biểu đồ. Auth context switcher nhiều hồ sơ <strong>chưa triển khai</strong> vì cần availableProfiles/JWT/endpoint đổi phiên tương ứng từ backend.</p>
+<h3 id="32-tiếp-nhận-và-check-in">3.2. Tiếp nhận và check-in</h3>
+<p>Các endpoint/source đã có:</p>
+<table>
+<thead>
+<tr>
+<th>API</th>
+<th>Vai trò</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/v1/persons/search?keyword=...</code></td>
+<td>Tìm Person chính xác theo CCCD/SĐT, trả profiles để biết đã có Patient/Doctor/User</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/persons/{personId}/patient-profile</code></td>
+<td>Tạo Patient trên Person có sẵn; trùng profile trả conflict</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/patients</code></td>
+<td>Luồng tạo hồ sơ bệnh nhân mới hiện có</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/visits</code></td>
+<td>Check-in lịch hẹn, mở lượt khám</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/visits/active</code></td>
+<td>Hàng đợi lượt đang mở</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/visits/{visitId}/encounters</code></td>
+<td>Lưu phiên và observations</td>
+</tr>
+<tr>
+<td><code>PATCH /api/v1/visits/{visitId}/close</code></td>
+<td>Đóng lượt khám</td>
+</tr>
+</tbody>
+</table>
+<p>Điều chỉnh quan trọng sau phản hồi của người dùng: <strong>tìm thấy Patient không có nghĩa được mở Visit ngay</strong>. FE tải lịch hẹn phù hợp hôm nay và buộc chọn lịch; BE kiểm tra appointment tồn tại, đúng bệnh nhân, đúng ngày, trạng thái phù hợp, chưa check-in và không có lượt đang mở. Thành công cập nhật lịch sang <code>CHECKED_IN</code>, Visit sang <code>IN_PROGRESS</code>.</p>
+<p>Thiết kế ban đầu từng đề xuất appointmentId nullable cho bệnh nhân vãng lai. Source đang dùng trong phiên đã yêu cầu lịch hẹn để đáp ứng nghiệp vụ mới; không hướng dẫn check-in vãng lai như một tính năng đã hoàn tất.</p>
+<h3 id="33-sinh-hiệu-form-động-và-lịch-sử">3.3. Sinh hiệu, form động và lịch sử</h3>
+<p><strong>Sinh hiệu</strong> là các chỉ số phản ánh tình trạng cơ thể, thường gồm mạch, nhiệt độ, nhịp thở, huyết áp, SpO₂; cân nặng/chiều cao có thể được ghi cùng phần tiếp nhận.</p>
+<p>Form động đã có factory theo datatype <code>NUMERIC</code>, <code>TEXT</code>, <code>CODED</code>, <code>DATETIME</code>, <code>BOOLEAN</code>; dữ liệu gửi dùng <code>conceptId</code> và đúng trường giá trị. Serializer ép các trường không dùng về <code>null</code>, giữ được số 0 và boolean false. Backend kiểm tra datatype và value được cung cấp, các ràng buộc/answer theo implementation.</p>
+<p>Dictionary được cache bằng TanStack Query trên RAM; cache clinical được xóa khi logout. Hàng đợi/lịch sử được refetch hoặc invalidated sau mutation. Không lưu bệnh án vào localStorage để thay thế cache query.</p>
+<p>Lịch sử nhóm Visit → Encounter → Obs; numeric observations có luồng xem biểu đồ theo concept. AI auto-fill được nêu trong hướng thiết kế nhưng không xác minh đã hoàn tất trên form động. Không ghi đây là tính năng đã nghiệm thu.</p>
+<h3 id="34-những-giới-hạn-nghiệp-vụ-cần-ghi-nhớ">3.4. Những giới hạn nghiệp vụ cần ghi nhớ</h3>
+<ul>
+<li>Không mặc định mọi đặc tả giai đoạn 1–4 đã được thực hiện nguyên vẹn: một số logic còn ở controller và đường medical-record cũ vẫn tồn tại.</li>
+<li>Source encounter hiện có kiểm tra role nhưng không trùng hoàn toàn ma trận Nurse/Receptionist ban đầu; cần test cấp controller lẫn logic bên trong. Không tuyên bố NURSE đã truy cập được chỉ vì có nhánh kiểm tra role NURSE ở bên trong.</li>
+<li>Không xác minh đóng Visit đã bắt buộc “thanh toán đủ” trên backend. Không xem câu chuyện UX check-out sau thanh toán là một ràng buộc backend đã kiểm thử.</li>
+<li>Log production có lỗi khởi tạo knowledge index: <code>Person.names ... no Session</code>. Lỗi được bắt nên ứng dụng vẫn start, nhưng indexing lần đó thất bại; chưa sửa lỗi này trong công việc deploy.</li>
+</ul>
+<h2 id="4-luồng-kiểm-thử-nghiệp-vụ">4. Luồng kiểm thử nghiệp vụ</h2>
+<p>Bảng dưới là quy trình kiểm thử cần chạy sau mỗi lần thay đổi hợp đồng hoặc release lớn; đây không phải danh sách tính năng đã được thử hết trên production.</p>
+<table>
+<thead>
+<tr>
+<th>Bước</th>
+<th>Thao tác</th>
+<th>Kết quả cần kiểm tra</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Đăng ký/đăng nhập patient</td>
+<td>Hồ sơ đúng Person, token/cookie không lẫn user khác</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Patient hoặc nhân viên đặt lịch</td>
+<td>Chọn bác sĩ, ngày, giờ hợp lệ; phí hiển thị đúng hợp đồng</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Doctor mở lịch hẹn và popup trạng thái</td>
+<td>PATCH có query <code>status</code>, Bearer token, UI cập nhật từ response; thử dòng đầu bảng</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Doctor xác nhận PENDING</td>
+<td>Sang CONFIRMED, không gửi lặp khi đang loading; thử lỗi mạng/quyền và kiểm tra thông báo</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Lễ tân tìm SĐT/CCCD</td>
+<td>Person có Patient, chưa có Patient, và không có Person đều rẽ nhánh đúng</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Check-in</td>
+<td>Buộc chọn lịch đúng bệnh nhân/hôm nay; từ chối sai patient, sai ngày, lịch đã hủy hoặc đã check-in</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Ghi sinh hiệu</td>
+<td>Form theo dictionary, validation numeric/code/boolean; bác sĩ thấy dữ liệu đã lưu</td>
+</tr>
+<tr>
+<td>8</td>
+<td>Khám lâm sàng</td>
+<td>Doctor tạo CONSULTATION; role không được phép phải bị backend từ chối</td>
+</tr>
+<tr>
+<td>9</td>
+<td>Đơn thuốc/y lệnh và thanh toán</td>
+<td>Đúng bệnh nhân/lượt; kiểm tra callback/return VNPay theo API thực tế; không tự coi redirect là thanh toán thành công</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Đóng lượt</td>
+<td>Trạng thái/lịch sử đúng; lượt đã đóng không chỉnh được; kiểm tra quy tắc thanh toán nếu BE có hỗ trợ</td>
+</tr>
+<tr>
+<td>11</td>
+<td>Lịch sử/biểu đồ</td>
+<td>Đúng concept, đơn vị, thứ tự thời gian, không lẫn bệnh nhân</td>
+</tr>
+<tr>
+<td>12</td>
+<td>Doctor và admin chat với room tương ứng</td>
+<td>Hiển thị đủ hai người, quyền xem đúng, <code>/ws</code> qua HTTPS hoạt động</td>
+</tr>
+<tr>
+<td>13</td>
+<td>Logout rồi login account khác</td>
+<td>Query cache được xóa, không còn dữ liệu clinical của phiên trước</td>
+</tr>
+<tr>
+<td>14</td>
+<td>Sửa phí/sửa doctor/ca trực</td>
+<td>Admin đổi được phí; không đổi Person; doctor không sửa lịch người khác</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-kiến-trúc-triển-khai-thực-tế">5. Kiến trúc triển khai thực tế</h2>
+<p>Hai Git repository trong workspace:</p>
+<ul>
+<li>Backend: <code>https://github.com/thphatts/NexClinic-Backend</code> — thư mục <code>be/</code>.</li>
+<li>Frontend: <code>https://github.com/thphatts/NexClinic-Fontend</code> — thư mục <code>fe/</code> (tên repo giữ nguyên cách viết <code>Fontend</code>).</li>
+</ul>
+<pre class="architecture">Trình duyệt → nexclinic.duckdns.org → Nginx Docker :443
+                                         ├─ / → frontend:3000
+                                         └─ /api/, /ws, health → app:8080
+                                                                 ├─ PostgreSQL
+                                                                 └─ Redis
+GitHub Actions → GHCR (digest) → EC2 pull/run frontend và backend</pre>
+
+<table>
+<thead>
+<tr>
+<th>Thành phần</th>
+<th>Project/network/đường dẫn</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frontend + proxy</td>
+<td>Compose project <code>clinic-portal-deploy</code>, <code>/home/ubuntu/clinic-portal-deploy/</code></td>
+</tr>
+<tr>
+<td>Backend mới</td>
+<td>Compose project <code>nexclinic</code>, <code>/opt/nexclinic/docker-compose.ec2.yml</code></td>
+</tr>
+<tr>
+<td>FE network</td>
+<td><code>clinic-portal-deploy_default</code></td>
+</tr>
+<tr>
+<td>BE network</td>
+<td><code>nexclinic_clinic_internal</code>; tên này không có nghĩa Docker <code>internal: true</code> được bật</td>
+</tr>
+<tr>
+<td>Proxy network</td>
+<td>Tham gia cả hai network trên</td>
+</tr>
+<tr>
+<td>Port backend host</td>
+<td><code>127.0.0.1:8080</code>, không mở ra Internet</td>
+</tr>
+<tr>
+<td>Port public</td>
+<td>80 redirect/challenge, 443 TLS</td>
+</tr>
+<tr>
+<td>Health backend</td>
+<td>Trên host <code>http://127.0.0.1:8080/actuator/health</code>; public <code>https://nexclinic.duckdns.org/actuator/health</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>127.0.0.1 trong container proxy là chính proxy</strong>, không phải EC2 host. Vì thế proxy Docker dùng <code>app:8080</code> trên network chung, không dùng <code>127.0.0.1:8080</code> để trỏ backend.</p>
+<p>Render và Vercel là các deployment riêng. CI xanh trên GitHub hoặc Vercel deploy xong không tự cập nhật Docker frontend cũ trên EC2. Render có thể còn auto-deploy nếu dịch vụ vẫn kết nối repo; phiên này không xác minh đã tắt Render hoặc điều tra được log build Render chi tiết.</p>
+<h2 id="6-cấu-hình-và-secrets">6. Cấu hình và secrets</h2>
+<h3 id="61-github-environment-production">6.1. GitHub environment <code>production</code></h3>
+<p>Mỗi repo BE và FE cần riêng bốn secrets, hoặc organization secret đã cấp quyền đúng repo:</p>
+<table>
+<thead>
+<tr>
+<th>Secret</th>
+<th>Giá trị/cách lấy</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>EC2_HOST</code></td>
+<td><code>54.169.250.206</code> hoặc hostname SSH; không có <code>http://</code>, path hay <code>:22</code></td>
+</tr>
+<tr>
+<td><code>EC2_USER</code></td>
+<td><code>ubuntu</code> với AMI hiện tại</td>
+</tr>
+<tr>
+<td><code>EC2_SSH_PRIVATE_KEY</code></td>
+<td>Private key deploy nhiều dòng khớp authorized_keys; không gửi lên chat</td>
+</tr>
+<tr>
+<td><code>EC2_KNOWN_HOSTS</code></td>
+<td>Dòng gồm hostname/IP và public SSH host key thật đã xác minh</td>
+</tr>
+</tbody>
+</table>
+<p>Hai loại key khác nhau:</p>
+<ul>
+<li><strong>Private login key:</strong> dùng để chứng minh bạn có quyền SSH vào user EC2.</li>
+<li><strong>Public host key:</strong> dùng để chứng minh server đúng là EC2 bạn tin cậy; lưu trong known_hosts.</li>
+</ul>
+<p>Lấy public host key/fingerprint từ phiên quản trị tin cậy:</p>
+<pre><code class="language-bash">sudo cat /etc/ssh/ssh_host_ed25519_key.pub
+sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+</code></pre>
+<p>Dạng known_hosts:</p>
+<pre><code class="language-text">54.169.250.206 ssh-ed25519 PUBLIC_KEY_BASE64
+</code></pre>
+<p>Giữ <code>StrictHostKeyChecking=yes</code>. Không khắc phục timeout bằng bỏ host-key check. GitHub runner phải đi được tới SSH 22; rule “My IP” chỉ cho máy người vận hành. Việc mở <code>0.0.0.0/0</code> từng dùng để chẩn đoán; nên chuyển sang mạng quản trị/runner có IP cố định/VPN theo phương án vận hành, không giả định việc thu hẹp rule đã hoàn tất.</p>
+<h3 id="62-biến-backend-trên-ec2">6.2. Biến backend trên EC2</h3>
+<p>File <code>/opt/nexclinic/.env</code> tồn tại độc lập với secrets GitHub, quyền root <code>0600</code>. Workflow không tự điền mật khẩu vào file này.</p>
+<pre><code class="language-dotenv">POSTGRES_DB=...
+POSTGRES_USER=...
+POSTGRES_PASSWORD=...
+JWT_SECRET=...
+JWT_EXPIRATION_MS=86400000
+FRONTEND_URL=https://nexclinic.duckdns.org
+APP_PORT=8080
+ENABLE_SWAGGER=false
+GEMINI_API_KEY=
+VNPAY_TMN_CODE=...
+VNPAY_SECRET_KEY=...
+VNPAY_PAY_URL=https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
+VNPAY_RETURN_URL=https://nexclinic.duckdns.org/api/v1/payments/vnpay-return
+</code></pre>
+<p>VNPay URL sandbox chỉ phù hợp tài khoản sandbox; không dùng làm production payment URL khi nhà cung cấp yêu cầu môi trường khác. Các giá trị thật không được lưu vào tài liệu.</p>
+<table>
+<thead>
+<tr>
+<th>Tên từng điền sai</th>
+<th>Tên Compose cần</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>DB_NAME</code></td>
+<td><code>POSTGRES_DB</code></td>
+</tr>
+<tr>
+<td><code>DB_USERNAME</code></td>
+<td><code>POSTGRES_USER</code></td>
+</tr>
+<tr>
+<td><code>DB_PASSWORD</code></td>
+<td><code>POSTGRES_PASSWORD</code></td>
+</tr>
+</tbody>
+</table>
+<p>Compose dùng POSTGRES_* để tạo database và map DB_USERNAME/DB_PASSWORD vào app; datasource URL đã dùng service <code>postgres_db:5432</code>. Không cần tự điền DB_HOST/DB_PORT trong file deploy mới. Không đổi mật khẩu PostgreSQL bừa khi volume đã khởi tạo.</p>
+<p>JWT secret <code>4</code> không phù hợp nếu đó là giá trị thật. Sinh secret Base64 một lần:</p>
+<pre><code class="language-bash">openssl rand -base64 48
+</code></pre>
+<p>Thay JWT secret có thể làm token cũ không hợp lệ; không thay ngẫu nhiên mỗi lần deploy. <code>GEMINI_API_KEY</code> thiếu dấu <code>=</code> là sai dạng khai báo key=value thông thường.</p>
+<h3 id="63-các-file-release">6.3. Các file release</h3>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Nội dung/chức năng</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/opt/nexclinic/.env</code></td>
+<td>Cấu hình và credentials BE</td>
+</tr>
+<tr>
+<td><code>/opt/nexclinic/release.env</code></td>
+<td><code>IMAGE=ghcr.io/...@sha256:...</code> của BE</td>
+</tr>
+<tr>
+<td><code>/home/ubuntu/clinic-portal-deploy/.env</code></td>
+<td>Biến Compose stack cũ/proxy/FE; từng chứa API IP cũ</td>
+</tr>
+<tr>
+<td><code>/opt/nexclinic/frontend-release.env</code></td>
+<td><code>FRONTEND_IMAGE=...</code> khi rollout FE thành công</td>
+</tr>
+<tr>
+<td><code>/opt/nexclinic/frontend.compose.yml</code></td>
+<td>Override dùng image FE GHCR</td>
+</tr>
+</tbody>
+</table>
+<p>Kiểm tra cấu hình BE mà không in secrets:</p>
+<pre><code class="language-bash">sudo docker compose --project-name nexclinic \
+  --env-file /opt/nexclinic/.env \
+  --env-file /opt/nexclinic/release.env \
+  -f /opt/nexclinic/docker-compose.ec2.yml config --quiet
+</code></pre>
+<p><code>release.env</code> có thể chưa tồn tại trước lần script đầu tiên chạy. Không tạo file bằng một digest tự nghĩ ra để bỏ lỗi. Không <code>source</code> file env hoặc chạy <code>config --environment</code> ra log công khai vì có thể lộ giá trị.</p>
+<h2 id="7-pipeline-backend">7. Pipeline backend</h2>
+<p>File chính: <code>be/.github/workflows/backend-ci.yml</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Job</th>
+<th>Kiểm tra/thao tác</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pipeline-checks</code></td>
+<td>actionlint, Bash/ShellCheck, test rollback/publish, bảo vệ migration đã áp dụng</td>
+</tr>
+<tr>
+<td><code>source-validation</code></td>
+<td>Maven validate/compile, whitespace/conflict markers</td>
+</tr>
+<tr>
+<td><code>tests</code></td>
+<td>JUnit/Mockito/security tests với PostgreSQL pgvector và Redis</td>
+</tr>
+<tr>
+<td><code>package</code></td>
+<td>JAR artifact sau test</td>
+</tr>
+<tr>
+<td><code>container-smoke</code></td>
+<td>Runtime image, migration trên DB rỗng, health/auth routes, restart cùng DB</td>
+</tr>
+<tr>
+<td><code>image-scan</code></td>
+<td>Trivy quét image đã test; chặn HIGH/CRITICAL có bản vá theo flags hiện tại</td>
+</tr>
+<tr>
+<td><code>codeql</code></td>
+<td>Phân tích Java security</td>
+</tr>
+<tr>
+<td><code>publish</code></td>
+<td>Push image đã test lên GHCR và xuất full repository digest</td>
+</tr>
+<tr>
+<td><code>deploy</code></td>
+<td>SSH, upload file, pull image, Compose wait healthy, rollback khi lỗi</td>
+</tr>
+</tbody>
+</table>
+<p>JDK 25 tương ứng runtime Java 25. Spring Boot được nâng lên 3.5.16 trong phần xử lý vulnerability; các dependency BOM PostgreSQL/Netty/Tomcat/Jackson cũng được cập nhật ở commit security. Không sửa migration đã apply để “làm CI xanh”.</p>
+<p>Backend publish/deploy chỉ tự chạy khi event là <code>push</code> vào <code>main</code>. Chạy backend <code>workflow_dispatch</code> theo cấu hình đang đọc chỉ kiểm tra, không tự deploy nhánh bất kỳ. Khi PR/branch khác xanh nhưng publish/deploy <strong>skipped</strong> là có chủ đích. Job phụ thuộc test/scan/publish thất bại cũng bị skipped.</p>
+<p>GHCR publish dùng <code>GITHUB_TOKEN packages:write</code>. BE deploy cần quyền pull registry của user thực thi trên server; script chạy qua sudo nên credential Docker thường nằm ở root. Với package private, đăng nhập bằng token read-only theo phương án cấp quyền phù hợp; không đặt token trong command argument.</p>
+<pre><code class="language-bash">sudo docker login ghcr.io -u YOUR_GITHUB_USER
+</code></pre>
+<p>Script BE dùng lock chống chạy đồng thời cùng script; rollback khôi phục image trước nếu có. Thời gian chờ Compose hiện là 180 giây, trong khi từng có startup mất 245 giây lúc thiếu RAM. Đây là giới hạn cần theo dõi, chưa xác minh đã tăng timeout.</p>
+<h2 id="8-pipeline-frontend">8. Pipeline frontend</h2>
+<p>File chính: <code>fe/.github/workflows/frontend-ci.yml</code>.</p>
+<pre><code class="language-text">Lint + TypeScript + test script
+          ↓
+Build Docker Linux amd64 trên GitHub
+          ↓
+Smoke runtime: /, /login, /register, JS/CSS, user nextjs, release SHA
+          ↓
+Lưu image artifact → GHCR push → full digest
+          ↓
+SSH EC2 → pull → thay riêng frontend → health
+          ↓
+nginx -t → reload → kiểm tra frontend/release qua proxy
+          ↓
+Thành công: ghi frontend-release.env; lỗi: rollback image trước
+</code></pre>
+<ul>
+<li>Node 22, Next.js 16.4.6, standalone; không copy toàn bộ dev dependencies vào runtime.</li>
+<li>Image thử khoảng 86 MB theo Docker <code>.Size</code>; image FE cũ trên EC2 khoảng 1.31 GB theo <code>docker image ls</code>. Hai giá trị chỉ mang tính so sánh, có thể khác cách tính/layer.</li>
+<li>Frontend dùng <code>NEXT_PUBLIC_API_BASE_URL=/api/v1</code> <strong>lúc build</strong>. Hook SockJS resolve URL tương đối về origin trước khi tạo kết nối <code>/ws</code>.</li>
+<li>Không cần build lại chỉ để đổi từ IP sang DuckDNS hoặc HTTP sang HTTPS, miễn backend/API nằm cùng origin proxy.</li>
+<li><code>public/release.txt</code> được tạo từ Git SHA lúc build; label image cũng chứa revision, script so sánh revision qua proxy.</li>
+<li>FE <code>workflow_dispatch</code> được phép publish/deploy ref được chọn sau các gate; push main tự deploy; PR/non-main push kiểm tra nhưng không deploy. Chính sách environment có thể giới hạn thêm ref.</li>
+<li>Các SSH secrets FE đã được cấu hình riêng trong phiên; không sao chép được chỉ bằng việc đã có secrets ở BE.</li>
+<li>FE dùng token của job <code>packages:read</code>, truyền qua SSH stdin, đăng nhập registry bằng Docker config tạm và xóa config khi xong; không thay credentials root hiện có.</li>
+<li>Có lock FE; lock này riêng BE, nên chưa có khóa chung giữa workflow hai repo khi reload proxy/cutover.</li>
+<li>Các file server <code>compose.yaml</code>, <code>compose.override.yaml</code>, <code>compose.proxy-network.yaml</code> và image override phải được giữ khi thao tác thủ công. Script FE không tạo lại proxy nên không tháo mounts TLS trong release bình thường.</li>
+<li>Script FE kiểm tra qua HTTP nội bộ proxy; sau TLS HTTP redirect 301, kiểm tra public HTTPS/revision bên ngoài vẫn cần. Không xem check nội bộ thay thế hoàn toàn xác minh TLS.</li>
+</ul>
+<h2 id="9-các-lỗi-đã-gặp-và-cách-xử-lý">9. Các lỗi đã gặp và cách xử lý</h2>
+<h3 id="91-ci-ghcr-và-ssh">9.1. CI, GHCR và SSH</h3>
+<table>
+<thead>
+<tr>
+<th>Triệu chứng/log</th>
+<th>Nguyên nhân/xác minh</th>
+<th>Cách sửa/kết quả</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Không tìm được <code>trivy-action@0.28.0</code></td>
+<td>Action ref không resolve được</td>
+<td>Ghim ref đã xác minh; sau đó bỏ dependency composite khi gặp lỗi nested action</td>
+</tr>
+<tr>
+<td>Không tìm được <code>setup-trivy@v0.2.1</code></td>
+<td>Nested action của Trivy tiếp tục lỗi version</td>
+<td>Cài trực tiếp Trivy CLI 0.76.2 và kiểm checksum SHA-256</td>
+</tr>
+<tr>
+<td>Trivy exit code 1 sau khi tải DB</td>
+<td>Log chưa hiển thị findings rõ; scan có gate vulnerability</td>
+<td>Dùng <code>tee trivy-image.txt</code>, giữ pipefail, upload report, nâng dependency theo findings; không bỏ scanner/continue-on-error</td>
+</tr>
+<tr>
+<td>Publish/deploy <code>was skipped</code></td>
+<td>Branch/event không thỏa <code>push main</code>, hoặc dependency job lỗi</td>
+<td>Mở đúng run/event/branch và job upstream; không sửa điều kiện để PR tự deploy production</td>
+</tr>
+<tr>
+<td>SCP <code>Could not resolve hostname</code>, EC2_HOST/USER trống</td>
+<td>Secrets chưa được cấp ở đúng environment/repo</td>
+<td>Bổ sung secrets, kiểm tra non-empty trước SSH</td>
+</tr>
+<tr>
+<td>SSH <code>Connection timed out</code></td>
+<td>Chưa kết nối TCP 22; SSH server đang active/listen và UFW inactive</td>
+<td>Kiểm tra public IP, SG đúng instance, NACL/route, nguồn runner. Sau đó TCP SSH và upload thành công</td>
+</tr>
+<tr>
+<td><code>ssh-keyscan</code> không có output</td>
+<td>Đường mạng đến SSH bị timeout</td>
+<td>Lấy host public key qua phiên quản trị tin cậy; không lấy private PEM làm known_hosts</td>
+</tr>
+<tr>
+<td>Log secrets hiện <code>***</code></td>
+<td>GitHub masking bình thường</td>
+<td>Không coi đây là dấu hiệu secrets rỗng; dùng bước validate và lỗi thật</td>
+</tr>
+<tr>
+<td><code>Invalid image digest</code>, IMAGE=<code>nexclinic-backend@sha256:...</code></td>
+<td><code>.RepoDigests[0]</code> chọn local alias</td>
+<td>Lọc theo repository GHCR vừa push, validate full <code>ghcr.io/owner/repo@sha256:&lt;64 hex&gt;</code>; thêm regression tests</td>
+</tr>
+<tr>
+<td>Publish FE đầu tiên exit 1, deploy skipped</td>
+<td>Lỗi ở bước publish gộp; không tải được log API chi tiết (401)</td>
+<td>Tách login/load-tag/push/export digest thành các step; run sau thành công. Không khẳng định nguyên nhân cụ thể bên trong lần fail đầu</td>
+</tr>
+<tr>
+<td>Bấm rerun vẫn dùng code workflow cũ</td>
+<td>Rerun cùng run/commit không tự lấy workflow đã sửa ở commit mới</td>
+<td>Merge/push hoặc dispatch ref có bản sửa; kiểm tra SHA</td>
+</tr>
+<tr>
+<td>Dán cả prompt terminal và output, <code>command not found</code></td>
+<td>Sao chép <code>ubuntu@...$</code> và output thành lệnh</td>
+<td>Chỉ dán nội dung code block, không dán prompt/kết quả</td>
+</tr>
+</tbody>
+</table>
+<h3 id="92-nginx-network-và-health">9.2. Nginx, network và health</h3>
+<table>
+<thead>
+<tr>
+<th>Triệu chứng/log</th>
+<th>Nguyên nhân/xác minh</th>
+<th>Cách sửa/kết quả</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>nginx.service ... inactive</code>, không reload được</td>
+<td>Host Nginx không hoạt động</td>
+<td>Kiểm tra systemd và port owner trước khi enable</td>
+</tr>
+<tr>
+<td><code>bind() ... :80 Address already in use</code></td>
+<td><code>docker-proxy</code> của proxy container đã giữ 80</td>
+<td>Dùng Nginx Docker; không chạy host Nginx song song cùng port</td>
+</tr>
+<tr>
+<td>Health public ra HTML Next.js 404</td>
+<td><code>/actuator/health</code> rơi vào frontend location <code>/</code></td>
+<td>Thêm exact health location proxy sang backend</td>
+</tr>
+<tr>
+<td>Direct old backend health 404 nhưng doctors 200</td>
+<td>Image cũ không phục vụ health như image mới</td>
+<td>Expose health trong bản mới; route tới container mới. Không kết luận mọi 404 là app down</td>
+</tr>
+<tr>
+<td>Health qua host <code>127.0.0.1:8080</code> refused ở stack cũ</td>
+<td>Container backend cũ chỉ expose nội bộ, không publish host8080</td>
+<td>Gọi từ proxy trong network hoặc host port của app mới</td>
+</tr>
+<tr>
+<td>YAML <code>services.proxy.networks... external/name not allowed</code></td>
+<td>External network definition đặt sai cấp</td>
+<td><code>services.proxy.networks</code> chỉ gắn network; <code>networks</code> ngoài cùng mới có <code>external/name</code></td>
+</tr>
+<tr>
+<td>YAML <code>services.nexclinic_backend.external false schema</code></td>
+<td>Network bị đặt dưới <code>services</code> như service</td>
+<td>Đưa khai báo xuống <code>networks:</code> root</td>
+</tr>
+<tr>
+<td><code>wget: bad address app:8080</code></td>
+<td>Backend có alias app nhưng proxy chỉ trên default network</td>
+<td>Dùng config JSON và inspect xác minh; thêm external network override, recreate riêng proxy</td>
+</tr>
+<tr>
+<td>Tạo override báo <code>cannot overwrite existing file</code></td>
+<td>File đã tồn tại, <code>set -C</code> bảo vệ không ghi đè</td>
+<td>Không ghi đè; tạo <code>compose.proxy-network.yaml</code>, dùng đủ <code>-f</code></td>
+</tr>
+<tr>
+<td><code>nginx -t</code> xanh nhưng health vẫn 404</td>
+<td>Test cú pháp không reload cấu hình đang chạy</td>
+<td>Reload Nginx sau <code>nginx -t</code>; kiểm tra config mount thật, direct app và public tách biệt</td>
+</tr>
+<tr>
+<td>Website 502 qua IP lẫn DuckDNS</td>
+<td>DNS đúng; lỗi ở upstream/routing cần kiểm tra</td>
+<td>Xem logs proxy/FE, network, DNS Docker, reload sau đổi container. Sau chỉnh route, public đã 200; không quy lỗi cho DuckDNS</td>
+</tr>
+<tr>
+<td>Backend mới healthy nhưng website cũ</td>
+<td>Hai stack riêng, proxy vẫn <code>backend:8080</code></td>
+<td>Chuyển API/WS/health sang <code>app:8080</code>, giữ FE <code>frontend:3000</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="93-environment-giao-diện-cũ-và-tài-nguyên">9.3. Environment, giao diện cũ và tài nguyên</h3>
+<table>
+<thead>
+<tr>
+<th>Triệu chứng/log</th>
+<th>Nguyên nhân/xác minh</th>
+<th>Cách sửa/kết quả</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>required variable FRONTEND_URL/POSTGRES_*/VNPAY_* missing</code></td>
+<td><code>.env</code> server thiếu key hoặc dùng DB_* sai cấp</td>
+<td>Sửa <code>/opt/nexclinic/.env</code> theo template; chạy <code>config --quiet</code>; thêm preflight script</td>
+</tr>
+<tr>
+<td>Không có <code>/opt/nexclinic/release.env</code></td>
+<td>Script chưa tới bước khởi tạo release hoặc chưa deploy lần đầu</td>
+<td>Không xem đây là mất dữ liệu; dùng đúng release/script, không tự bịa image</td>
+</tr>
+<tr>
+<td>Vercel có UI mới nhưng EC2 cũ</td>
+<td>Hai deployment khác nhau; CI FE cũ chỉ lint/type/build</td>
+<td>Tạo pipeline publish/deploy FE EC2 riêng</td>
+</tr>
+<tr>
+<td>FE EC2 commit <code>24c1adf</code>, container tạo 30/10</td>
+<td>Source và local image chưa cập nhật</td>
+<td>Pull main lấy source mới nhưng không giải quyết thiếu RAM; chuyển sang image build ở runner</td>
+</tr>
+<tr>
+<td>API URL FE vẫn <code>http://47.129.159.117/api/v1</code></td>
+<td>Build args stack cũ trỏ IP cũ</td>
+<td>Image CI dùng same-origin <code>/api/v1</code>, chat <code>/ws</code></td>
+</tr>
+<tr>
+<td>Build FE 1.898 giây, SSH timeout</td>
+<td>908 MiB RAM, swap 944/1024 MiB, <code>wa</code> 79–98%, kernel OOM kill Java</td>
+<td>Dừng build, kiểm tra app hồi phục; build ở GitHub Actions. Không tăng heap để “tạo thêm RAM”</td>
+</tr>
+<tr>
+<td>Backend <code>health: starting</code>, curl reset</td>
+<td>App đang startup rất chậm sau restart, không có Tomcat ready</td>
+<td>Log sau đó <code>Started ... 245.391 seconds</code>; curl lại UP. <code>OOMKilled=false</code> hiện tại không phủ nhận OOM trước đó</td>
+</tr>
+<tr>
+<td>Redis repository INFO dài</td>
+<td>Spring Data nhiều module kiểm tra store assignment</td>
+<td>Không coi các INFO là lỗi Redis; app tiếp tục start</td>
+</tr>
+<tr>
+<td>KnowledgeIndex <code>Person.names no Session</code></td>
+<td>Lazy collection truy cập ngoài session khi indexing</td>
+<td>Đã ghi nhận; chưa sửa ở deploy; app catch lỗi nhưng AI index có thể thiếu</td>
+</tr>
+</tbody>
+</table>
+<h2 id="10-chuyển-proxy-và-bảo-toàn-dữ-liệu">10. Chuyển proxy và bảo toàn dữ liệu</h2>
+<h3 id="101-dữ-liệu-đã-kiểm-tra">10.1. Dữ liệu đã kiểm tra</h3>
+<p>Ban đầu dùng <code>pg_stat_user_tables.n_live_tup</code>, nhưng DB cũ có thống kê 0 không chính xác. Đếm thực bằng <code>count(*)</code> cho cả hai DB cho kết quả tại thời điểm trước cutover:</p>
+<table>
+<thead>
+<tr>
+<th>Bảng</th>
+<th style="text-align: right;">DB cũ</th>
+<th style="text-align: right;">DB mới</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>users</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>patients</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">5</td>
+</tr>
+<tr>
+<td>appointments</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">5</td>
+</tr>
+<tr>
+<td>payments</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>visits</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Cùng số lượng không chứng minh cùng nội dung</strong>; không có merge/restore dữ liệu được thực hiện chỉ từ phép đếm. Từ lúc proxy chuyển sang app mới, các ghi dữ liệu mới đi vào database mới và không tự đồng bộ DB cũ.</p>
+<p>Backup custom-format đã tạo bằng <code>pg_dump -Fc</code>, thư mục <code>/opt/nexclinic-backup-XXXXXXXX</code>, mode root-only. File cũ khoảng 86 KiB, mới 96 KiB tại lần dump. Tên hậu tố thư mục là ngẫu nhiên; dùng đúng đường dẫn được lệnh trả về, không sao chép placeholder.</p>
+<h3 id="102-network-cấu-hình-đúng">10.2. Network cấu hình đúng</h3>
+<p>File <code>compose.proxy-network.yaml</code>:</p>
+<pre><code class="language-yaml">services:
+  proxy:
+    networks:
+      default: {}
+      nexclinic_backend: {}
+
+networks:
+  nexclinic_backend:
+    external: true
+    name: nexclinic_clinic_internal
+</code></pre>
+<p>Thao tác lúc đó:</p>
+<ol>
+<li>Sao lưu <code>compose.yaml</code>, <code>nginx.conf</code> thành <code>*.before-backend-switch</code>.</li>
+<li>Ghép base + existing override + network override.</li>
+<li>Xác minh effective config có cả hai network, không chỉ nhìn file đang mở trong nano.</li>
+<li>Recreate riêng proxy với <code>--no-deps</code>.</li>
+<li>Từ proxy gọi <code>http://app:8080/actuator/health</code> nhận UP.</li>
+<li>Đổi ba upstream backend sang app, test/reload.</li>
+<li>Kiểm tra host/proxy/public.</li>
+</ol>
+<p>Network/IP container có thể đổi khi deploy. Không hardcode IP nội bộ container. Với cấu hình Nginx static upstream đang dùng, cần reload sau backend/FE được tạo lại để cập nhật địa chỉ; FE script đã reload, BE script hiện chưa tự làm bước này.</p>
+<h2 id="11-duckdns-https-và-gia-hạn">11. DuckDNS, HTTPS và gia hạn</h2>
+<h3 id="111-cấu-hình-hiện-tại">11.1. Cấu hình hiện tại</h3>
+<p>DuckDNS đã trỏ <code>nexclinic.duckdns.org</code> về IPv4 EC2. Đăng ký DNS không tự cấp TLS, chuyển app hay đổi database. Public IP đổi thì DNS phải cập nhật theo; có thể dùng API DuckDNS với token được bảo vệ. Không đưa token vào tài liệu.</p>
+<p>Các file/mount:</p>
+<table>
+<thead>
+<tr>
+<th>Host EC2</th>
+<th>Trong proxy Docker</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/home/ubuntu/clinic-portal-deploy/nginx.conf</code></td>
+<td><code>/etc/nginx/conf.d/default.conf</code></td>
+</tr>
+<tr>
+<td><code>/opt/nexclinic/acme-webroot</code></td>
+<td><code>/var/www/certbot</code> read-only</td>
+</tr>
+<tr>
+<td><code>/opt/nexclinic/letsencrypt</code></td>
+<td><code>/etc/letsencrypt</code> read-only</td>
+</tr>
+</tbody>
+</table>
+<p><code>compose.tls.yaml</code> hiện có:</p>
+<pre><code class="language-yaml">services:
+  proxy:
+    ports:
+      - &quot;443:443&quot;
+    volumes:
+      - /opt/nexclinic/acme-webroot:/var/www/certbot:ro
+      - /opt/nexclinic/letsencrypt:/etc/letsencrypt:ro
+</code></pre>
+<p>Nginx giữ HTTP ACME location <code>/.well-known/acme-challenge/</code>, redirect các đường còn lại sang HTTPS; HTTPS dùng fullchain/privkey trong <code>live/nexclinic.duckdns.org/</code>. <code>/api/</code>, <code>/ws</code>, health sang app; frontend sang frontend. Có forwarding <code>Host</code>, <code>X-Forwarded-For</code>, <code>X-Forwarded-Proto</code> và WebSocket upgrade headers. BE có <code>server.forward-headers-strategy=native</code>.</p>
+<h3 id="112-quy-trình-đã-dùng-để-cấp-tls">11.2. Quy trình đã dùng để cấp TLS</h3>
+<p>Không cần chạy lại khi chứng chỉ còn hợp lệ. Đây là hướng khôi phục tham khảo nếu tạo server mới:</p>
+<ol>
+<li>DNS A đúng IP, inbound 80 và 443 thông suốt.</li>
+<li>Tạo thư mục cert/webroot, bổ sung mounts/443 vào proxy.</li>
+<li>HTTP challenge location hoạt động; thử file test qua domain.</li>
+<li>Dùng Certbot <code>certonly --webroot</code>, email người quản trị, domain chính xác; người vận hành chấp nhận điều khoản theo lựa chọn của mình.</li>
+<li>Sau khi cert được cấp mới thêm server 443, cấu hình cert paths, redirect HTTP.</li>
+<li><code>nginx -t</code> rồi reload; không bật cấu hình trỏ file cert chưa tồn tại.</li>
+<li>Đổi FRONTEND_URL/VNPAY_RETURN_URL sang HTTPS, recreate riêng app để nhận env; reload proxy khi IP app đổi.</li>
+<li>Kiểm tra HTTPS không dùng <code>-k</code>; thử auth/cookie/chat/payment.</li>
+</ol>
+<p>Lệnh cấp lần đầu tham khảo, phải thay email và chỉ dùng sau khi HTTP challenge đã chạy:</p>
+<pre><code class="language-bash">sudo docker run --rm \
+  -v /opt/nexclinic/letsencrypt:/etc/letsencrypt \
+  -v /opt/nexclinic/acme-webroot:/var/www/certbot \
+  certbot/certbot certonly --webroot --webroot-path /var/www/certbot \
+  --cert-name nexclinic.duckdns.org --domain nexclinic.duckdns.org \
+  --email YOUR_EMAIL --agree-tos --no-eff-email
+</code></pre>
+<p>Backend cookie refresh hiện <code>Secure=true</code>, <code>SameSite=None</code>; HTTPS cần cho browser nhận/gửi cookie đúng. Đổi domain không cần đổi các API URL trong source của image mới vì dùng same-origin. Chưa bật HSTS trong cấu hình đã kiểm tra.</p>
+<h3 id="113-gia-hạn-đã-được-cài">11.3. Gia hạn đã được cài</h3>
+<p><strong>Đã xác minh:</strong> <code>/etc/cron.d/nexclinic-certbot</code> có:</p>
+<pre><code class="language-cron">17 3 * * * root /usr/local/sbin/renew-nexclinic-cert &gt;&gt; /var/log/nexclinic-certbot.log 2&gt;&amp;1
+</code></pre>
+<p>Cron chạy 03:17 UTC, tức 10:17 Việt Nam nếu timezone host giữ UTC. Script thực tế:</p>
+<pre><code class="language-sh">#!/bin/sh
+set -eu
+docker run --rm \
+  -v /opt/nexclinic/letsencrypt:/etc/letsencrypt \
+  -v /opt/nexclinic/acme-webroot:/var/www/certbot \
+  certbot/certbot renew --webroot --webroot-path /var/www/certbot --quiet
+docker exec clinic-portal-deploy-proxy-1 nginx -t
+docker exec clinic-portal-deploy-proxy-1 nginx -s reload
+</code></pre>
+<p>Host còn active <code>certbot.timer</code>, nhưng <code>/etc/letsencrypt/renewal/</code> host không có certificate config tại lần kiểm tra. Đây là thư mục khác với <code>/opt/nexclinic/letsencrypt/renewal</code> của Docker Certbot; không suy ra timer host đang gia hạn đúng chứng chỉ Docker. Không cài thêm cron trùng nếu file trên đã có.</p>
+<p><strong>Chưa xác minh dry-run thành công.</strong> Kiểm tra:</p>
+<pre><code class="language-bash">sudo docker run --rm \
+  -v /opt/nexclinic/letsencrypt:/etc/letsencrypt \
+  -v /opt/nexclinic/acme-webroot:/var/www/certbot \
+  certbot/certbot renew --webroot --webroot-path /var/www/certbot --dry-run
+
+sudo tail -n 100 /var/log/nexclinic-certbot.log
+</code></pre>
+<p>Tài liệu tham khảo: <a href="https://www.duckdns.org/spec.jsp">DuckDNS API</a>, <a href="https://letsencrypt.org/docs/challenge-types/">Let’s Encrypt HTTP-01</a>, <a href="https://eff-certbot.readthedocs.io/en/stable/using.html">Certbot renewal</a>, <a href="https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/">Docker Compose merge</a>.</p>
+<h2 id="12-quy-trình-release-thường-ngày">12. Quy trình release thường ngày</h2>
+<h3 id="121-backend">12.1. Backend</h3>
+<ol>
+<li>Sửa code trên nhánh phù hợp, test, commit theo tính năng.</li>
+<li>Mở PR, xem test/scan/migration protection; không bỏ gate để deploy cho nhanh.</li>
+<li>Merge main; theo dõi run event push main.</li>
+<li>Publish image và deploy phải thành công; nếu rollback, job vẫn phải báo lỗi để người vận hành biết release thất bại.</li>
+<li>Kiểm tra backend trên EC2 và reload proxy sau khi app sẵn sàng:</li>
+</ol>
+<pre><code class="language-bash">curl --max-time 15 -fsS http://127.0.0.1:8080/actuator/health
+sudo docker exec clinic-portal-deploy-proxy-1 nginx -t &amp;&amp; \
+  sudo docker exec clinic-portal-deploy-proxy-1 nginx -s reload
+curl --max-time 15 -fsS https://nexclinic.duckdns.org/actuator/health
+</code></pre>
+<ol start="6">
+<li>Kiểm tra endpoint và role bị ảnh hưởng. Không dựa riêng vào health.</li>
+</ol>
+<h3 id="122-frontend">12.2. Frontend</h3>
+<ol>
+<li>Sửa FE, <code>npm run lint</code>, <code>npx tsc --noEmit</code>, build/test ở runner hoặc máy dev có tài nguyên.</li>
+<li>Merge main; pipeline build image, smoke, publish, deploy tự chạy.</li>
+<li>Nếu dispatch thủ công, chọn đúng ref/revision và tránh deploy đồng thời với main.</li>
+<li>Mở <code>https://nexclinic.duckdns.org/release.txt</code> so với SHA của run đã deploy.</li>
+<li>Kiểm tra trang chủ, asset, login, luồng vừa thay đổi, health/API.</li>
+<li>Browser còn asset cũ thì hard reload, nhưng chỉ làm sau khi revision server đã xác nhận đúng.</li>
+</ol>
+<pre><code class="language-bash">curl --max-time 15 -fsS https://nexclinic.duckdns.org/release.txt
+curl --max-time 15 -fsS https://nexclinic.duckdns.org/actuator/health
+curl --max-time 15 -fsS \
+  'https://nexclinic.duckdns.org/api/v1/doctors?page_no=1&amp;page_size=1'
+</code></pre>
+<p>Main FE từng deploy SHA merge <code>e71b404a3efbb629dc22db2d8f88d5d04929c45b</code>; manual dispatch sau đó deploy branch SHA <code>bc4cfbe...</code>. Cả hai run xanh, nhưng <strong>image đang chạy là run sau cùng</strong>. Không so revision với main rồi kết luận deploy hỏng mà bỏ qua run dispatch mới hơn.</p>
+<h3 id="123-tạo-lại-proxy-sau-khi-đã-có-tls-và-fe-image">12.3. Tạo lại proxy sau khi đã có TLS và FE image</h3>
+<p>Trước khi recreate proxy, phải giữ đủ các file network/TLS và FE release, nếu không có thể mất 443 hoặc cấu hình network đã sửa.</p>
+<pre><code class="language-bash">cd /home/ubuntu/clinic-portal-deploy
+sudo docker compose --project-name clinic-portal-deploy \
+  --env-file .env --env-file /opt/nexclinic/frontend-release.env \
+  -f compose.yaml -f compose.override.yaml -f compose.proxy-network.yaml \
+  -f compose.tls.yaml -f /opt/nexclinic/frontend.compose.yml config --quiet
+</code></pre>
+<p>Chỉ khi config hợp lệ và backend/FE đang chạy:</p>
+<pre><code class="language-bash">sudo docker compose --project-name clinic-portal-deploy \
+  --env-file .env --env-file /opt/nexclinic/frontend-release.env \
+  -f compose.yaml -f compose.override.yaml -f compose.proxy-network.yaml \
+  -f compose.tls.yaml -f /opt/nexclinic/frontend.compose.yml \
+  up -d --no-deps --no-build --force-recreate proxy
+</code></pre>
+<p>Nếu chỉ sửa Nginx và mounts đang đúng, ưu tiên <code>nginx -t</code> rồi reload thay vì recreate. File bind mount có thể giữ inode cũ khi editor thay file atomically; nếu container không thấy nội dung mới phải đối chiếu mount/config, không reload mù.</p>
+<h2 id="13-chẩn-đoán-backup-và-rollback">13. Chẩn đoán, backup và rollback</h2>
+<h3 id="131-bộ-lệnh-kiểm-tra-nhanh">13.1. Bộ lệnh kiểm tra nhanh</h3>
+<p>Chạy trên EC2, chỉ gửi phần đã che credentials/PII nếu log có thông tin nhạy cảm:</p>
+<pre><code class="language-bash">sudo docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
+free -h
+vmstat 1 5
+df -h /
+sudo docker logs --tail=100 nexclinic-app-1
+sudo docker logs --tail=60 clinic-portal-deploy-frontend-1
+sudo docker logs --tail=50 clinic-portal-deploy-proxy-1
+</code></pre>
+<p>Network và upstream:</p>
+<pre><code class="language-bash">sudo docker inspect clinic-portal-deploy-proxy-1 nexclinic-app-1 \
+  --format '{{.Name}}{{range $n, $v := .NetworkSettings.Networks}} Network={{$n}} Aliases={{json $v.Aliases}}{{end}}'
+sudo docker exec clinic-portal-deploy-proxy-1 \
+  wget -T 10 -qO- http://app:8080/actuator/health
+sudo docker exec clinic-portal-deploy-proxy-1 \
+  wget -T 10 -S -O /dev/null http://frontend:3000/
+</code></pre>
+<p>OOM và SSH:</p>
+<pre><code class="language-bash">sudo journalctl -k --since '1 hour ago' --no-pager | \
+  grep -Ei 'out of memory|oom|killed process'
+sudo systemctl status ssh --no-pager
+sudo ss -ltnp 'sport = :22'
+sudo ufw status verbose
+</code></pre>
+<p>Đọc vmstat: dòng đầu là thống kê từ boot; các mẫu sau mới thể hiện diễn biến gần hiện tại. Swap vẫn dùng sau khi build dừng chưa chắc còn thrashing; xem <code>si/so</code>, <code>wa</code>, blocked tasks. Trong sự cố đã có OOM log thật, không phải suy đoán từ RAM free thấp.</p>
+<h3 id="132-backup-database">13.2. Backup database</h3>
+<p>Tạo dump không in mật khẩu; không chạy restore hoặc xóa volume theo phản xạ:</p>
+<pre><code class="language-bash">sudo bash &lt;&lt;'SH'
+set -euo pipefail
+umask 077
+backup_dir=$(mktemp -d /opt/nexclinic-backup-XXXXXXXX)
+for container in clinic-portal-deploy-postgres-1 nexclinic-postgres_db-1; do
+  docker exec &quot;$container&quot; sh -c \
+    'pg_dump -Fc -U &quot;$POSTGRES_USER&quot; &quot;$POSTGRES_DB&quot;' \
+    &gt; &quot;$backup_dir/$container.dump&quot;
+done
+ls -lh &quot;$backup_dir&quot;
+SH
+</code></pre>
+<p>Cần đưa dump ra nơi lưu trữ riêng có kiểm soát và thử restore vào DB thử nghiệm trước khi cho phép xóa DB cũ. Tệp dump chứa dữ liệu y tế/tài khoản, không commit lên Git hay đưa vào artifact public.</p>
+<h3 id="133-rollback">13.3. Rollback</h3>
+<p><strong>Backend:</strong></p>
+<pre><code class="language-bash">sudo /opt/nexclinic/ec2-deploy.sh \
+  ghcr.io/thphatts/nexclinic-backend@sha256:VERIFIED_64_HEX_DIGEST
+</code></pre>
+<p>Chỉ dùng digest bản đã biết, có quyền registry. Rollback image <strong>không hoàn tác Flyway/data</strong>. Nếu schema không tương thích, cần forward fix hoặc kế hoạch restore được đánh giá; không gọi <code>docker compose down -v</code>.</p>
+<p><strong>Frontend:</strong> script tự giữ local tag <code>nexclinic-frontend:rollback</code>, dùng <code>--no-build --pull never</code> để khôi phục khi rollout sau bước thay container thất bại. Sau khôi phục reload Nginx; job vẫn exit lỗi. File <code>frontend-release.env</code> chỉ cập nhật lúc thành công, vì thế cần đối chiếu runtime nếu có lỗi ghi release hoặc rollback.</p>
+<p>Triển khai lại một digest FE đã biết:</p>
+<pre><code class="language-bash">sudo /opt/nexclinic/ec2-frontend-deploy.sh \
+  ghcr.io/thphatts/nexclinic-fontend@sha256:VERIFIED_64_HEX_DIGEST
+</code></pre>
+<p>Chạy thủ công cần credential registry hợp lệ; workflow FE tự cấp token tạm khi chạy. Không xóa rollback tag/image trong lúc sự cố. Cả hai rollout có thể có downtime ngắn; chưa phải blue/green hoặc zero downtime.</p>
+<h2 id="14-commit-kiểm-chứng-và-việc-còn-lại">14. Commit, kiểm chứng và việc còn lại</h2>
+<h3 id="141-dấu-mốc-git">14.1. Dấu mốc Git</h3>
+<p>Các mã dùng để truy vết, không bắt buộc checkout lại từng mã khi deploy mới.</p>
+<table>
+<thead>
+<tr>
+<th>Repo</th>
+<th>Commit/nhánh</th>
+<th>Nội dung</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>BE</td>
+<td><code>b93e093</code>, <code>chore/websocket-nullability</code></td>
+<td>Nullability WebSocket config</td>
+</tr>
+<tr>
+<td>BE</td>
+<td><code>7b51fc4</code>, <code>feat/person-patient-intake</code></td>
+<td>Person lookup và patient-profile intake</td>
+</tr>
+<tr>
+<td>BE</td>
+<td><code>7d8211b</code>, <code>feat/visit-concept-workflow</code></td>
+<td>Appointment check-in, Visit/Encounter/Concept/history</td>
+</tr>
+<tr>
+<td>BE</td>
+<td><code>baddb68</code>, nhánh sửa regression</td>
+<td>Giữ Person identity và sửa clinical tests</td>
+</tr>
+<tr>
+<td>BE</td>
+<td><code>7f27468</code>, <code>ci/backend-ec2</code></td>
+<td>Pipeline backend và deploy EC2</td>
+</tr>
+<tr>
+<td>BE</td>
+<td><code>4c4cc39</code>, <code>f15ffa1</code></td>
+<td>Sửa action Trivy, chuyển CLI checksum</td>
+</tr>
+<tr>
+<td>BE</td>
+<td><code>13857d0</code>, <code>c66556c</code></td>
+<td>Hiện findings scan, nâng Boot/runtime dependencies</td>
+</tr>
+<tr>
+<td>BE</td>
+<td><code>4575116</code>, <code>b799758</code>, <code>61d241b</code></td>
+<td>Health exposure, validate SSH secrets, SSH preflight</td>
+</tr>
+<tr>
+<td>BE</td>
+<td><code>5e5bb29</code>, <code>5fc4224</code></td>
+<td>GHCR digest đúng repo, preflight env Compose</td>
+</tr>
+<tr>
+<td>FE</td>
+<td><code>5edf6be</code>, <code>64e59cb</code>, <code>feat/clinical-workflow-ui</code></td>
+<td>Clinical UI và xóa cache lúc logout</td>
+</tr>
+<tr>
+<td>FE</td>
+<td><code>471eb99</code>, PR #1</td>
+<td>Merge clinical UI vào main</td>
+</tr>
+<tr>
+<td>FE</td>
+<td><code>66a7620</code>, <code>ci/frontend-ec2</code></td>
+<td>Next.js/ESLint 16.4.6 cho production</td>
+</tr>
+<tr>
+<td>FE</td>
+<td><code>7b2e058</code>, <code>bc4cfbe</code></td>
+<td>Image standalone, GHCR/EC2 rollback, tách publish diagnostics</td>
+</tr>
+<tr>
+<td>FE</td>
+<td><code>e71b404a3efb</code>, PR #2</td>
+<td>Merge pipeline FE vào main</td>
+</tr>
+</tbody>
+</table>
+<p>Các thay đổi đã được tách commit/nhánh theo nội dung; việc merge main do các thao tác trong phiên tạo ra commit merge riêng. Không coi nhánh local đang mở là phiên bản EC2 nếu chưa đối chiếu image/revision.</p>
+<h3 id="142-kết-quả-kiểm-tra-đã-ghi-nhận">14.2. Kết quả kiểm tra đã ghi nhận</h3>
+<ul>
+<li>Backend suite tại mốc CI/security: <strong>93 tests, 0 failure, 0 error, 1 skipped</strong>. Test skipped không phải coverage thành công.</li>
+<li>Backend: actionlint, Bash/ShellCheck, rollback/publish regression, migration protection, runtime PostgreSQL/Redis/Flyway smoke và CodeQL/image scan trong các run đã xanh.</li>
+<li>FE cuối: <strong>5 unittest methods</strong> có subcases rollout/pull/config/health/reload/revision/digest; actionlint, Bash và ShellCheck đạt.</li>
+<li>FE: TypeScript đạt; ESLint còn hai warning có sẵn ở ChatWindow effect và điều hướng trong axios interceptor, không có lint error trong lần kiểm tra.</li>
+<li>Linux amd64 image build thành công; bước Next.js build local ở mốc cuối khoảng <strong>23,6 giây</strong>; runtime non-root, health và 14 assets kiểm tra được. Không so thời gian toàn Docker build gồm tải dependency với thời gian compiler riêng.</li>
+<li>FE dependency audit sau nâng Next.js: <strong>0 critical, 9 high</strong> với <code>--omit=dev</code>; không nói hệ thống hết vulnerability. Tổng audit có dev dependencies là phép đếm khác.</li>
+<li><a href="https://github.com/thphatts/NexClinic-Backend/actions/runs/43909016451">BE run 43909016451</a>: CI/publish xanh, SSH upload từng fail 255.</li>
+<li><a href="https://github.com/thphatts/NexClinic-Backend/actions/runs/43910930989">BE run 43910930989</a>: upload SSH qua, deploy fail do image ref sai.</li>
+<li><a href="https://github.com/thphatts/NexClinic-Fontend/actions/runs/44040616038">FE main run 44040616038</a>: pipeline main thành công.</li>
+<li><a href="https://github.com/thphatts/NexClinic-Fontend/actions/runs/44040804734">FE dispatch 44040804734</a>: publish/deploy thành công, phục vụ revision <code>bc4cfbe</code>.</li>
+<li>DNS, HTTPS valid, HTTP redirect, homepage/release/health/doctors public đều đã được kiểm tra. Các kết quả không thay thế acceptance test mục 4.</li>
+</ul>
+<h3 id="143-việc-còn-lại-theo-thứ-tự-ưu-tiên">14.3. Việc còn lại theo thứ tự ưu tiên</h3>
+<ol>
+<li>Chạy và lưu kết quả Certbot <code>renew --dry-run</code>, theo dõi cron log và hạn certificate.</li>
+<li>Kiểm thử auth/refresh/chat/VNPay/clinical theo role qua HTTPS, ghi rõ đạt/lỗi và response thực tế.</li>
+<li>Xác nhận DB mới là nguồn dữ liệu production; đưa backup ra ngoài EC2, thử restore rồi mới lên kế hoạch ngừng stack cũ. Không xóa volume chỉ vì số lượng bản ghi bằng nhau.</li>
+<li>Giảm tài nguyên stack trùng/nâng năng lực EC2 theo số liệu thực tế; 1 GiB vẫn chật cho FE + Java + PostgreSQL + Redis và các stack cũ. Không tăng heap hoặc swap thay cho phân tích.</li>
+<li>Xử lý <code>KnowledgeIndexingService</code> lazy-loading Person.names; kiểm tra index AI thực sự tồn tại.</li>
+<li>Rà soát role contract, quyền dữ liệu theo bác sĩ/bệnh nhân và quy tắc thanh toán/đóng Visit, không chỉ quyền hiển thị FE.</li>
+<li>Xử lý các HIGH advisories còn lại. FE workflow hiện không có gate npm audit/Trivy như BE; không tự suy ra scan đã bảo vệ FE toàn diện.</li>
+<li>BE reload proxy sau container replacement, timeout startup và khả năng rollout BE/FE đồng thời cần được hoàn thiện. Ghi nhận đây là rủi ro, chưa tự sửa trong công việc xuất tài liệu.</li>
+<li>Quản lý cấu hình TLS/network trong version control hoặc cơ chế triển khai nhất quán; các override trên EC2 hiện quan trọng, không được vô tình bỏ khi recreate proxy.</li>
+<li>Xác nhận Render auto-deploy/Vercel deployment còn cần dùng không; không có bằng chứng các dịch vụ này đã bị xóa hoặc tắt.</li>
+</ol>
+<h3 id="144-file-tham-chiếu-trong-workspace">14.4. File tham chiếu trong workspace</h3>
+<ul>
+<li><a href="https://github.com/thphatts/NexClinic-Backend/blob/main/docs/EC2-DEPLOY.md">Backend deploy chi tiết</a>.</li>
+<li><a href="https://github.com/thphatts/NexClinic-Backend/blob/main/docs/SECURITY-SCAN.md">Backend security scan</a>.</li>
+<li><a href="https://github.com/thphatts/NexClinic-Fontend/blob/main/docs/EC2-FRONTEND.md">Frontend deploy chi tiết</a>.</li>
+<li><a href="https://github.com/thphatts/NexClinic-Fontend/blob/main/UI-GUIDE.md">Frontend UI guide</a>.</li>
+<li><a href="https://github.com/thphatts/NexClinic-Backend/blob/main/deploy/docker-compose.ec2.yml">Backend production Compose</a> và <a href="https://github.com/thphatts/NexClinic-Backend/blob/main/deploy/ec2-deploy.sh">script</a>.</li>
+<li><a href="https://github.com/thphatts/NexClinic-Fontend/blob/main/Dockerfile">Frontend Dockerfile</a>, <a href="https://github.com/thphatts/NexClinic-Fontend/blob/main/deploy/ec2-frontend-deploy.sh">script deploy</a>, <a href="https://github.com/thphatts/NexClinic-Fontend/blob/main/.github/workflows/frontend-ci.yml">workflow</a>.</li>
+</ul>
+<p>Tài liệu là bản xuất tổng hợp; không thay đổi cấu hình ứng dụng hoặc thực hiện rollback/dọn dữ liệu khi được tạo.</p></main></body></html>

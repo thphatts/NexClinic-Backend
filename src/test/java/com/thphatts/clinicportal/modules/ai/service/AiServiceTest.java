@@ -2,6 +2,8 @@ package com.thphatts.clinicportal.modules.ai.service;
 
 import static com.thphatts.clinicportal.support.PersonFixtures.person;
 
+import com.thphatts.clinicportal.config.security.MedicalRecordSecurity;
+import com.thphatts.clinicportal.config.security.UserPrincipal;
 import com.thphatts.clinicportal.modules.ai.dto.AiChatRequest;
 import com.thphatts.clinicportal.modules.ai.dto.SymptomAnalysisRequest;
 import com.thphatts.clinicportal.modules.ai.dto.AiAgentActionResult;
@@ -14,6 +16,8 @@ import com.thphatts.clinicportal.modules.patient.entity.Patient;
 import com.thphatts.clinicportal.modules.patient.entity.Prescription;
 import com.thphatts.clinicportal.modules.patient.entity.PrescriptionItem;
 import com.thphatts.clinicportal.modules.product.entity.Product;
+import com.thphatts.clinicportal.modules.user.entity.User;
+import com.thphatts.clinicportal.modules.user.entity.enums.Role;
 import com.thphatts.clinicportal.modules.ai.repository.ClinicKnowledgeVectorRepository;
 import com.thphatts.clinicportal.modules.patient.repository.MedicalRecordRepository;
 import com.thphatts.clinicportal.modules.ai.service.agent.AiAgentService;
@@ -33,6 +37,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.security.access.AccessDeniedException;
 
 import java.util.List;
 import java.util.Optional;
@@ -47,6 +52,7 @@ import static org.mockito.Mockito.*;
 @DisplayName("AiService Unit Tests")
 class AiServiceTest {
 
+    @Mock private MedicalRecordSecurity medicalRecordSecurity;
     @Mock private LlmProviderFactory llmProviderFactory;
     @Mock private LlmProvider llmProvider;
     @Mock private MedicalRecordRepository medicalRecordRepository;
@@ -56,6 +62,13 @@ class AiServiceTest {
     @Mock private EmbeddingService embeddingService;
     @Mock private AiAgentService aiAgentService;
     @Mock private Executor aiAsyncExecutor;
+
+    private final UserPrincipal currentUser = new UserPrincipal(User.builder()
+            .id("patient-1")
+            .username("patient")
+            .password("password")
+            .role(Role.ROLE_PATIENT)
+            .build());
 
     @InjectMocks
     private AiServiceImpl aiService;
@@ -80,7 +93,7 @@ class AiServiceTest {
             when(memoryManager.getFormattedHistory("session-123")).thenReturn("Bệnh nhân: Tôi bị ho khan");
             when(llmProvider.generateText(anyString())).thenReturn("Bạn nên nghỉ ngơi và uống nhiều nước ấm.");
 
-            AiChatResponse response = aiService.chat(request);
+            AiChatResponse response = aiService.chat(request, currentUser);
 
             assertNotNull(response);
             assertEquals("session-123", response.sessionId());
@@ -104,9 +117,9 @@ class AiServiceTest {
             );
 
             when(aiAgentService.isActionIntent(request.message())).thenReturn(true);
-            when(aiAgentService.processUserAction(request.message())).thenReturn(agentResult);
+            when(aiAgentService.processUserAction(request.message(), currentUser)).thenReturn(agentResult);
 
-            AiChatResponse response = aiService.chat(request);
+            AiChatResponse response = aiService.chat(request, currentUser);
 
             assertNotNull(response);
             assertEquals("session-456", response.sessionId());
@@ -127,7 +140,7 @@ class AiServiceTest {
             when(llmProvider.generateText(contains("Phòng khám mở cửa")))
                     .thenReturn("Phòng khám mở cửa từ 7h30 đến 20h00 hàng ngày.");
 
-            AiChatResponse response = aiService.chat(request);
+            AiChatResponse response = aiService.chat(request, currentUser);
 
             assertNotNull(response);
             assertEquals("Phòng khám mở cửa từ 7h30 đến 20h00 hàng ngày.", response.reply());
@@ -220,8 +233,9 @@ class AiServiceTest {
                     .build();
 
             when(medicalRecordRepository.findById(100L)).thenReturn(Optional.of(record));
+            when(medicalRecordSecurity.canAccessRecord(100L, currentUser)).thenReturn(true);
 
-            MedicalRecordSummaryResponse summary = aiService.summarizeMedicalRecord(100L);
+            MedicalRecordSummaryResponse summary = aiService.summarizeMedicalRecord(100L, currentUser);
 
             assertNotNull(summary);
             assertEquals(100L, summary.medicalRecordId());
@@ -232,12 +246,25 @@ class AiServiceTest {
         }
 
         @Test
+        @DisplayName("Từ chối tóm tắt khi người dùng không có quyền truy cập bệnh án")
+        void summarizeMedicalRecord_AccessDenied_ThrowsException() {
+            MedicalRecord record = MedicalRecord.builder().id(101L).build();
+            when(medicalRecordRepository.findById(101L)).thenReturn(Optional.of(record));
+            when(medicalRecordSecurity.canAccessRecord(101L, currentUser)).thenReturn(false);
+
+            assertThrows(AccessDeniedException.class,
+                    () -> aiService.summarizeMedicalRecord(101L, currentUser));
+
+            verify(medicalRecordSecurity).canAccessRecord(101L, currentUser);
+        }
+
+        @Test
         @DisplayName("Tóm tắt thất bại khi hồ sơ không tồn tại")
         void summarizeMedicalRecord_NotFound_ThrowsException() {
             when(medicalRecordRepository.findById(999L)).thenReturn(Optional.empty());
 
             RuntimeException ex = assertThrows(RuntimeException.class,
-                    () -> aiService.summarizeMedicalRecord(999L));
+                    () -> aiService.summarizeMedicalRecord(999L, currentUser));
 
             assertTrue(ex.getMessage().contains("999"));
         }

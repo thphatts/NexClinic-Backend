@@ -37,7 +37,7 @@ public class RateLimitingFilter extends OncePerRequestFilter {
             String clientIp = getClientIp(request);
             String key = KEY_PREFIX + clientIp;
 
-            // INCR là atomic ở tầng Redis — an toàn dù nhiều instance Render
+            // INCR là atomic ở tầng Redis — an toàn dù nhiều instance
             // cùng gọi song song, không cần đồng bộ hoá thủ công như ConcurrentHashMap cũ.
             Long count = redisTemplate.opsForValue().increment(key);
 

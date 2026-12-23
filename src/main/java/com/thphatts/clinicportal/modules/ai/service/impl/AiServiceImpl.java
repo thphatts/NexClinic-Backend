@@ -1,5 +1,7 @@
 package com.thphatts.clinicportal.modules.ai.service.impl;
 
+import com.thphatts.clinicportal.config.security.MedicalRecordSecurity;
+import com.thphatts.clinicportal.config.security.UserPrincipal;
 import com.thphatts.clinicportal.modules.ai.dto.AiChatRequest;
 import com.thphatts.clinicportal.modules.ai.dto.SymptomAnalysisRequest;
 import com.thphatts.clinicportal.modules.ai.dto.AiChatResponse;
@@ -19,6 +21,7 @@ import com.thphatts.clinicportal.modules.ai.service.memory.AiConversationMemoryM
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -29,12 +32,13 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executor;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class AiServiceImpl implements AiService {
+
+    private final MedicalRecordSecurity medicalRecordSecurity;
 
     private static final String MEDICAL_DISCLAIMER =
             "Miễn trừ trách nhiệm y tế: Phản hồi từ Trợ lý AI chỉ mang tính chất tham khảo thông tin, " +
@@ -49,9 +53,8 @@ public class AiServiceImpl implements AiService {
 
     @Qualifier("aiAsyncExecutor")
     private final Executor aiAsyncExecutor;
-
     @Override
-    public AiChatResponse chat(AiChatRequest request) {
+    public AiChatResponse chat(AiChatRequest request, UserPrincipal currentUser) {
         String sessionId = request.sessionId() != null && !request.sessionId().isBlank()
                 ? request.sessionId()
                 : UUID.randomUUID().toString();
@@ -62,7 +65,7 @@ public class AiServiceImpl implements AiService {
 
         // 2. AI Agent Function Calling: Tự động phát hiện và thực thi Action Intent (Đặt lịch/Hủy lịch/Tìm bác sĩ)
         if (aiAgentService.isActionIntent(request.message())) {
-            var actionResult = aiAgentService.processUserAction(request.message());
+            var actionResult = aiAgentService.processUserAction(request.message(), currentUser);
             String actionReply = "[AI Agent] " + actionResult.message();
 
             memoryManager.addMessage(sessionId, "Trợ lý AI Agent", actionReply);
@@ -122,8 +125,9 @@ public class AiServiceImpl implements AiService {
         );
     }
 
+    @SuppressWarnings("null")
     @Override
-    public SseEmitter streamChat(AiChatRequest request) {
+    public SseEmitter streamChat(AiChatRequest request, UserPrincipal currentUser) {
         String sessionId = request.sessionId() != null && !request.sessionId().isBlank()
                 ? request.sessionId()
                 : UUID.randomUUID().toString();
@@ -138,7 +142,7 @@ public class AiServiceImpl implements AiService {
 
                 // 2. AI Agent Function Calling trong SSE Stream
                 if (aiAgentService.isActionIntent(request.message())) {
-                    var actionResult = aiAgentService.processUserAction(request.message());
+                    var actionResult = aiAgentService.processUserAction(request.message(), currentUser);
                     String actionReply = "🤖 [AI Agent Action] " + actionResult.message();
 
                     for (String word : actionReply.split("(?<=\\s)")) {
@@ -268,9 +272,12 @@ public class AiServiceImpl implements AiService {
 
     @Override
     @Transactional(readOnly = true)
-    public MedicalRecordSummaryResponse summarizeMedicalRecord(Long medicalRecordId) {
+    public MedicalRecordSummaryResponse summarizeMedicalRecord(Long medicalRecordId, UserPrincipal currentUser) {
         MedicalRecord record = medicalRecordRepository.findById(medicalRecordId)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy hồ sơ bệnh án với ID: " + medicalRecordId));
+        if(!medicalRecordSecurity.canAccessRecord(medicalRecordId, currentUser)) {
+            throw new AccessDeniedException("Bạn không có quyền truy cập hồ sơ bệnh án này");
+        }
 
         String patientName = record.getPatient() != null ? record.getPatient().getFullName() : "N/A";
         String doctorName = record.getDoctor() != null ? record.getDoctor().getFullName() : "N/A";

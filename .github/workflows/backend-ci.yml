@@ -368,5 +368,6 @@ jobs:
         with:
           languages: java-kotlin
           build-mode: manual
-      - run: ./mvnw -B -ntp -DskipTests clean compile
+      # This job starts from a fresh checkout and only caches Maven dependencies.
+      - run: ./mvnw -B -ntp -DskipTests compile
       - uses: github/codeql-action/analyze@v3
